@@ -1,0 +1,36 @@
+# Git
+.git
+.gitignore
+.gitattributes
+
+# Build artifacts
+build/
+*.o
+*.a
+*.so
+*.dylib
+
+# IDE
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+
+# Kubernetes & Helm
+k8s/
+helm/
+*.yaml
+*.yml
+
+# Documentation
+README.md
+*.md
+
+# CI/CD
+.gitlab-ci.yml
+.github/
+
+# OS
+.DS_Store
+Thumbs.db

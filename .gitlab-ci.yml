@@ -1,0 +1,94 @@
+variables:
+  DOCKER_IMAGE: $CI_REGISTRY_IMAGE
+  DOCKER_TAG: $CI_COMMIT_SHORT_SHA
+
+stages:
+  - build
+  - test
+  - deploy
+
+build:
+  stage: build
+  image: docker:24
+  services:
+    - docker:24-dind
+  before_script:
+    - echo "$CI_REGISTRY_PASSWORD" | docker login -u "$CI_REGISTRY_USER" --password-stdin $CI_REGISTRY
+  script:
+    - docker build -t $DOCKER_IMAGE:$DOCKER_TAG .
+    - docker push $DOCKER_IMAGE:$DOCKER_TAG
+    - |
+      if [ "$CI_COMMIT_BRANCH" == "main" ]; then
+        docker tag $DOCKER_IMAGE:$DOCKER_TAG $DOCKER_IMAGE:latest
+        docker push $DOCKER_IMAGE:latest
+      fi
+  only:
+    - branches
+    - tags
+
+test:
+  stage: test
+  image: docker:24
+  services:
+    - docker:24-dind
+  before_script:
+    - echo "$CI_REGISTRY_PASSWORD" | docker login -u "$CI_REGISTRY_USER" --password-stdin $CI_REGISTRY
+  script:
+    - docker pull $DOCKER_IMAGE:$DOCKER_TAG
+    - docker run -d --name test-service -p 8080:8080 $DOCKER_IMAGE:$DOCKER_TAG
+    - sleep 5
+    - apk add --no-cache curl
+    - curl -f http://localhost:8080/ || exit 1
+    - curl -f "http://localhost:8080/compute?value=7" | grep "square" || exit 1
+  after_script:
+    - docker stop test-service || true
+  dependencies:
+    - build
+
+deploy-dev:
+  stage: deploy
+  image: alpine/helm:3.13.2
+  before_script:
+    - apk add --no-cache curl
+    - curl -LO "https://dl.k8s.io/release/$(curl -L -s https://dl.k8s.io/release/stable.txt)/bin/linux/amd64/kubectl"
+    - chmod +x kubectl && mv kubectl /usr/local/bin/
+    - mkdir -p ~/.kube
+    - echo "$KUBECONFIG" | base64 -d > ~/.kube/config
+  script:
+    - |
+      helm upgrade --install test-service ./helm/test-service \
+        --namespace dev \
+        --create-namespace \
+        --set image.repository=$DOCKER_IMAGE \
+        --set image.tag=$DOCKER_TAG \
+        --wait
+  environment:
+    name: development
+  only:
+    - main
+  when: manual
+
+deploy-prod:
+  stage: deploy
+  image: alpine/helm:3.13.2
+  before_script:
+    - apk add --no-cache curl
+    - curl -LO "https://dl.k8s.io/release/$(curl -L -s https://dl.k8s.io/release/stable.txt)/bin/linux/amd64/kubectl"
+    - chmod +x kubectl && mv kubectl /usr/local/bin/
+    - mkdir -p ~/.kube
+    - echo "$KUBECONFIG" | base64 -d > ~/.kube/config
+  script:
+    - |
+      helm upgrade --install test-service ./helm/test-service \
+        --namespace prod \
+        --create-namespace \
+        --set image.repository=$DOCKER_IMAGE \
+        --set image.tag=$CI_COMMIT_TAG \
+        --set replicaCount=3 \
+        --set ingress.enabled=true \
+        --wait
+  environment:
+    name: production
+  only:
+    - tags
+  when: manual
